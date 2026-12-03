@@ -1,0 +1,7 @@
+.cache/
+dist/
+out/
+rej/
+build.env
+*.zip
+*.img
