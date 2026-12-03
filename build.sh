@@ -64,6 +64,7 @@ case "${KSU_VARIANT,,}" in
   bakasu|sukisu) export KSU_VARIANT="${KSU_VARIANT,,}" ;;
   *) die "KSU_VARIANT must be bakasu or sukisu, got: $KSU_VARIANT" ;;
 esac
+log "Root variant: $KSU_VARIANT"
 export SUKISU_REPO="${SUKISU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova.git}"
 # Branch, tag, or 40-character commit. builtin-new is the default because it
 # carries both KPM and the CONFIG_KSU_SUSFS options used by the SUSFS patch.
