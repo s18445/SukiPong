@@ -57,22 +57,25 @@ export BBG_REF="${BBG_REF:-}"
 
 export BAKASU_REF="${BAKASU_REF:-}"
 
-# Root implementation. SukiSU Nova is the default; BakaSU is opt-in.
-# KPM is a SukiSU-only feature, so BakaSU + KPM is rejected below.
+# Root implementation. SukiSU Nova is the default; BakaSU and FinaSU are opt-in.
+# KPM is a SukiSU-only feature, so BakaSU/FinaSU + KPM is rejected below.
 export KSU_VARIANT="${KSU_VARIANT:-sukisu}"
 case "${KSU_VARIANT,,}" in
-  bakasu|sukisu) export KSU_VARIANT="${KSU_VARIANT,,}" ;;
-  *) die "KSU_VARIANT must be bakasu or sukisu, got: $KSU_VARIANT" ;;
+  bakasu|sukisu|finasu) export KSU_VARIANT="${KSU_VARIANT,,}" ;;
+  *) die "KSU_VARIANT must be bakasu, sukisu, or finasu, got: $KSU_VARIANT" ;;
 esac
 log "Root variant: $KSU_VARIANT"
 export SUKISU_REPO="${SUKISU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova.git}"
 # Branch, tag, or 40-character commit. builtin-new is the default because it
 # carries both KPM and the CONFIG_KSU_SUSFS options used by the SUSFS patch.
 export SUKISU_REF="${SUKISU_REF:-builtin-new}"
+export FINASU_REPO="${FINASU_REPO:-https://github.com/LyraVoid/FinaSU.git}"
+# Branch, tag, or 40-character commit. dev is the default branch.
+export FINASU_REF="${FINASU_REF:-dev}"
 
 export KPM_SUPPORT="${KPM_SUPPORT:-false}"
 if is_true "$KPM_SUPPORT" && [ "$KSU_VARIANT" != "sukisu" ]; then
-  die "KPM_SUPPORT=true requires KSU_VARIANT=sukisu (BakaSU and KPM cannot be enabled together)"
+  die "KPM_SUPPORT=true requires KSU_VARIANT=sukisu (BakaSU/FinaSU and KPM cannot be enabled together)"
 fi
 # KernelPatch release used for kptools-linux/kpimg. The tools are cached in
 # this repository's .cache/kpm directory, like every other source.
@@ -84,9 +87,10 @@ export KPM_KPIMG_URL="${KPM_KPIMG_URL:-}"
 # Empty = generate a random superkey on this machine once and reuse it from
 # .cache/kpm/superkey. Set it explicitly to use a key you already have.
 export KPM_SUPERKEY="${KPM_SUPERKEY:-}"
-# CONFIG_KALLSYMS_ALL is enabled by default for every variant (SukiSU and
-# BakaSU). Set KALLSYMS_ALL=false to drop data symbols. KPM_KALLSYMS_ALL is the
-# legacy KPM-only name and still works as an override.
+# CONFIG_KALLSYMS_ALL is enabled by default for every variant (SukiSU, BakaSU
+# and FinaSU; FinaSU built-in requires it). Set KALLSYMS_ALL=false to drop data
+# symbols, except FinaSU which rejects the build without it.
+# KPM_KALLSYMS_ALL is the legacy KPM-only name and still works as an override.
 if [ -n "${KPM_KALLSYMS_ALL:-}" ]; then
   KALLSYMS_ALL="$KPM_KALLSYMS_ALL"
 fi
@@ -113,11 +117,13 @@ export LINEAGEOS_DEVICE="${LINEAGEOS_DEVICE:-Pong}"
 KERNEL_TYPE_WAS_SET=false
 [ -n "${KERNEL_TYPE:-}" ] && KERNEL_TYPE_WAS_SET=true
 export KERNEL_TYPE="${KERNEL_TYPE:-LineageOS}"
-# Keep BakaSU/KPM artifacts from overwriting the default SukiSU release names
+# Keep BakaSU/FinaSU/KPM artifacts from overwriting the default SukiSU release names
 # when the user did not choose a name explicitly. Explicit KERNEL_TYPE wins.
 if [ "$KERNEL_TYPE_WAS_SET" = false ]; then
   if [ "$KSU_VARIANT" = "bakasu" ]; then
     KERNEL_TYPE="LineageOS-BakaSU"
+  elif [ "$KSU_VARIANT" = "finasu" ]; then
+    KERNEL_TYPE="LineageOS-FinaSU"
   fi
   if is_true "$KPM_SUPPORT"; then
     KERNEL_TYPE="${KERNEL_TYPE}-KPM"
@@ -344,10 +350,16 @@ main_single() {
   BAKASU_SHA=""
   SUKISU_DIR=""
   SUKISU_SHA=""
+  FINASU_DIR=""
+  FINASU_SHA=""
   if [ "$KSU_VARIANT" = "sukisu" ]; then
     SUKISU_DIR="$CACHE_DIR/repos/sukisu"
     SUKISU_SHA=$(sync_repo sukisu "$SUKISU_REPO" "$SUKISU_REF")
     export SUKISU_DIR SUKISU_SHA
+  elif [ "$KSU_VARIANT" = "finasu" ]; then
+    FINASU_DIR="$CACHE_DIR/repos/finasu"
+    FINASU_SHA=$(sync_repo finasu "$FINASU_REPO" "$FINASU_REF")
+    export FINASU_DIR FINASU_SHA
   else
     BAKASU_DIR="$CACHE_DIR/repos/bakasu"
     BAKASU_SHA=$(sync_repo bakasu "$BAKASU_REPO" "$BAKASU_REF")
@@ -411,6 +423,9 @@ main_single() {
   if [ "$KSU_VARIANT" = "sukisu" ]; then
     log "Integrating SukiSU Nova ($SUKISU_REF)"
     bash "$REPO_ROOT/Scripts/add_sukisu.sh"
+  elif [ "$KSU_VARIANT" = "finasu" ]; then
+    log "Integrating FinaSU ($FINASU_REF)"
+    bash "$REPO_ROOT/Scripts/add_finasu.sh"
   else
     log "Integrating BakaSU ($BAKASU_REF)"
     bash "$REPO_ROOT/Scripts/add_bakasu.sh"
@@ -475,6 +490,8 @@ main_single() {
   log "  AnyKernel3: $AK3_SHA"
   if [ "$KSU_VARIANT" = "sukisu" ]; then
     log "  SukiSU:     $SUKISU_SHA ($SUKISU_REF)"
+  elif [ "$KSU_VARIANT" = "finasu" ]; then
+    log "  FinaSU:     $FINASU_SHA ($FINASU_REF)"
   else
     log "  BakaSU:     $BAKASU_SHA"
   fi
@@ -503,6 +520,8 @@ if is_true "$BUILD_ALL"; then
   root_suffix=""
   if [ "$KSU_VARIANT" = "bakasu" ]; then
     root_suffix="-BakaSU"
+  elif [ "$KSU_VARIANT" = "finasu" ]; then
+    root_suffix="-FinaSU"
   fi
   if is_true "$KPM_SUPPORT"; then
     root_suffix="${root_suffix}-KPM"

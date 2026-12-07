@@ -160,10 +160,19 @@ sync_repo() {
 
   log "  $name: updating $(sha_short "$local_sha") -> $(sha_short "$remote_sha")"
 
+  # Deepen only a shallow checkout. Once a component holds full history
+  # (FinaSU's version code counts commits), fetch incrementally on later
+  # updates instead of re-shallowing and downloading everything again.
+  local -a depth_opt=(--depth="$depth")
+  if [ -n "$local_sha" ] \
+     && [ "$(git -C "$dir" rev-parse --is-shallow-repository 2>/dev/null || echo true)" != true ]; then
+    depth_opt=()
+  fi
+
   # Fetching the named ref is friendlier to servers than fetching a raw SHA;
   # fall back to the SHA for pinned commits.
-  if ! git -C "$dir" fetch -q --depth="$depth" origin "${ref:-HEAD}" 2>/dev/null; then
-    if ! git -C "$dir" fetch -q --depth="$depth" origin "$remote_sha" 2>/dev/null; then
+  if ! git -C "$dir" fetch -q "${depth_opt[@]}" origin "${ref:-HEAD}" 2>/dev/null; then
+    if ! git -C "$dir" fetch -q "${depth_opt[@]}" origin "$remote_sha" 2>/dev/null; then
       if is_true "$soft"; then
         warn "$name: could not fetch $url (${ref:-HEAD})"
         return 1

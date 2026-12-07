@@ -2,12 +2,13 @@
 
 # SukiPong
 
-Rooted kernel for the **Nothing Phone (2)** (Pong) on **LineageOS**, with [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) root (default) or [BakaSU](https://github.com/Baka-SU/BakaSU) as an opt-in alternative, plus [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) hiding built in. Built locally on **Arch Linux** from the [Pong-Development kernel source](https://github.com/Pong-Development/kernel_nothing_sm8475).
+Rooted kernel for the **Nothing Phone (2)** (Pong) on **LineageOS**, with [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) root (default), [BakaSU](https://github.com/Baka-SU/BakaSU), or [FinaSU](https://github.com/LyraVoid/FinaSU) as opt-in alternatives, plus [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) hiding built in. Built locally on **Arch Linux** from the [Pong-Development kernel source](https://github.com/Pong-Development/kernel_nothing_sm8475).
 
 ## Features
 
 - **[SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova)**: KernelSU-based root. This is the default.
 - **[BakaSU](https://github.com/Baka-SU/BakaSU)** (optional): alternative kernel-level root (formerly ReSukiSU). Select it with `KSU_VARIANT=bakasu`.
+- **[FinaSU](https://github.com/LyraVoid/FinaSU)** (optional): KernelSU-based root with built-in FolkZygisk, Sui (Shizuku), SUSFS, and module system. Select it with `KSU_VARIANT=finasu`.
 - **[KPM](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch)** (optional, off by default): SukiSU kernel-module support. Requires SukiSU plus a KernelPatch-patched boot image; `KPM_SUPPORT=true` does both during the build.
 - **[SUSFS](https://gitlab.com/simonpunk/susfs4ksu)**: hides root from banking apps, games and integrity checks.
 - **[AmneziaWG](https://docs.amnezia.org/documentation/amnezia-wg/)**: WireGuard with disguised packets, built into the kernel next to WireGuard. In the AmneziaWG app, *Settings → Use kernel module* (needs root) then runs tunnels in the kernel instead of userspace. Use [erophey7's fork](https://github.com/erophey7/amneziawg-android/releases/latest) for this: the official app fails with "Required tools unavailable" when a tunnel starts in kernel mode ([amneziawg-android#22](https://github.com/amnezia-vpn/amneziawg-android/issues/22), fixed in [#89](https://github.com/amnezia-vpn/amneziawg-android/pull/89), not merged yet).
@@ -25,15 +26,16 @@ Rooted kernel for the **Nothing Phone (2)** (Pong) on **LineageOS**, with [SukiS
    | `SukiPong-LineageOS-DS.zip` | | ✓ |
    | `SukiPong-LineageOS-AWG-DS.zip` | ✓ | ✓ |
 
-   All of them have SukiSU Nova and SUSFS. BakaSU and KPM builds are not part
-   of the release matrix; build them yourself with `KSU_VARIANT=bakasu` or
+   All of them have SukiSU Nova and SUSFS. BakaSU, FinaSU and KPM builds are not part
+   of the release matrix; build them yourself with `KSU_VARIANT=bakasu`, `KSU_VARIANT=finasu`, or
    `KPM_SUPPORT=true` (see below).
 2. Boot into recovery (TWRP / OrangeFox).
 3. Flash the zip and reboot.
 4. Install the manager that matches the root implementation: the
    [SukiSU Nova Manager](https://github.com/SukiSU-Nova/SukiSU-Nova/releases/latest)
-   for SukiSU builds, or the [BakaSU Manager](https://bakasu.org) for BakaSU
-   builds.
+   for SukiSU builds, the [BakaSU Manager](https://bakasu.org) for BakaSU
+   builds, or the [FinaSU Manager](https://github.com/LyraVoid/FinaSU/releases/latest)
+   for FinaSU builds.
 
 Each build also writes a `SukiPong-<type>-boot.img` for fastboot. With an
 unlocked bootloader you can flash that instead of the zip:
@@ -73,11 +75,12 @@ AMNEZIAWG_SUPPORT=true DROIDSPACES_SUPPORT=false ./build.sh
 BUILD_ALL=true ./build.sh                     # the four release variants
 
 KSU_VARIANT=bakasu ./build.sh                 # BakaSU instead of SukiSU Nova
+KSU_VARIANT=finasu ./build.sh                 # FinaSU instead of SukiSU Nova
 KPM_SUPPORT=true ./build.sh                   # SukiSU Nova + KPM
 KPM_SUPPORT=true BUILD_ALL=true ./build.sh
 ```
 
-BakaSU/KPM names get a `-BakaSU`/`-KPM` suffix unless you set `KERNEL_TYPE`
+BakaSU/FinaSU/KPM names get a `-BakaSU`/`-FinaSU`/`-KPM` suffix unless you set `KERNEL_TYPE`
 yourself, so they never overwrite the default SukiSU release zips.
 
 Zips are written to `dist/SukiPong-<type>.zip`, and a fastboot-flashable
@@ -121,7 +124,9 @@ variables already exported in the shell win over the file.
 | `BBG_REPO` | `https://github.com/vc-teahouse/Baseband-guard.git` | Baseband-guard source |
 | `BAKASU_REF` | empty | BakaSU ref |
 | `BAKASU_REPO` | `https://github.com/Baka-SU/BakaSU.git` | BakaSU source |
-| `KSU_VARIANT` | `sukisu` | Root variant (`sukisu`/`bakasu`) |
+| `FINASU_REF` | empty | FinaSU ref |
+| `FINASU_REPO` | `https://github.com/LyraVoid/FinaSU.git` | FinaSU source |
+| `KSU_VARIANT` | `sukisu` | Root variant (`sukisu`/`bakasu`/`finasu`) |
 | `SUKISU_REF` | `builtin-new` | SukiSU ref |
 | `SUKISU_REPO` | `https://github.com/SukiSU-Nova/SukiSU-Nova.git` | SukiSU source |
 | `KPM_SUPPORT` | `false` | Enable KPM (SukiSU only) |
@@ -166,6 +171,9 @@ The `BAKASU_REF` variable picks the BakaSU version. Leave it empty for the
 latest commit of the default branch, or set a tag or commit to pin one, e.g.
 if a BakaSU update stops building with SUSFS.
 
+The `FINASU_REF` variable picks the FinaSU version. Leave it empty for the
+latest commit of the `dev` branch, or set a tag or commit to pin one.
+
 ### SukiSU Nova
 
 SukiSU Nova is the default root implementation
@@ -183,10 +191,48 @@ KSU_VARIANT=bakasu ./build.sh
 SUSFS_SUPPORT=false SUKISU_REF=main ./build.sh
 ```
 
+### FinaSU
+
+FinaSU is an alternative KernelSU-based root implementation
+([FinaSU](https://github.com/LyraVoid/FinaSU)). Use `KSU_VARIANT=finasu` to build
+FinaSU instead of SukiSU Nova. `FINASU_REF` selects the branch, tag or commit and
+defaults to `dev`. FinaSU includes built-in FolkZygisk (Zygisk engine), Sui (Shizuku
+API), SUSFS support, and a module system.
+
+`Scripts/add_finasu.sh` copies FinaSU's `kernel/` into `drivers/kernelsu` and
+forces `CONFIG_KSU=y`, so the manager reports **Built-In** rather than LKM. The
+build also enables the options a built-in FinaSU needs (`KPROBES`, `EXT4_FS`,
+`HEADERS_INSTALL`, `KALLSYMS_ALL`, and `THREAD_INFO_IN_TASK` for SUSFS), installs
+the UAPI headers for the preinit runner, and passes `KSU_REQUIRE_PREINIT=1`.
+Built-in FinaSU uses the Tracepoint syscall backend by default; the SUSFS Inline
+backend is a FinaSU-side compile-time choice this script does not enable.
+
+The kernel trusts the official FinaSU manager signing certificate by default, so
+the [FinaSU Manager](https://github.com/LyraVoid/FinaSU/releases/latest) reports
+**Working**. If you use a re-signed manager, pass `FINASU_MANAGER_APK=/path/to/manager.apk`
+(or `FINASU_MANAGER_SIZE`/`FINASU_MANAGER_HASH`). A manager whose signature is not
+compiled in still gets root from the persisted allowlist, but shows *Not
+installed* and cannot manage grants.
+
+FinaSU built-in requires `KALLSYMS_ALL=true` (the default) and is rejected
+together with KPM. FinaSU numbers its kernel `30000 + commit count`; the cache
+clone is shallow, so the script fetches the full history once and later updates
+stay incremental (offline builds keep the cached count). SUSFS is applied with
+the same kernel-side patch as the other roots; if your `FINASU_REF` diverges
+enough that the patch does not apply, set `SUSFS_SUPPORT=false` (or
+`SUSFS_FORCE=true` to continue past rejects).
+
+```bash
+KSU_VARIANT=finasu ./build.sh
+FINASU_REF=dev KSU_VARIANT=finasu ./build.sh
+SUSFS_SUPPORT=false KSU_VARIANT=finasu ./build.sh
+```
+
 ### KPM
 
 KPM is SukiSU-only and **off by default**. `KPM_SUPPORT=true` with
-`KSU_VARIANT=bakasu` is rejected: BakaSU and KPM cannot be enabled together.
+`KSU_VARIANT=bakasu` or `KSU_VARIANT=finasu` is rejected: BakaSU/FinaSU and KPM
+cannot be enabled together.
 
 ```bash
 KPM_SUPPORT=true ./build.sh

@@ -232,13 +232,28 @@ if [ "${KSU_VARIANT:-sukisu}" = "sukisu" ]; then
   fi
 fi
 
+# FinaSU built-in: Kconfig depends on KPROBES and EXT4_FS, and the preinit
+# runner needs the installed UAPI headers. THREAD_INFO_IN_TASK is only needed
+# for the SUSFS feature layer. The default Tracepoint hook backend additionally
+# needs HAVE_SYSCALL_TRACEPOINTS (already selected on this ARM64 GKI kernel).
+if [ "${KSU_VARIANT:-sukisu}" = "finasu" ]; then
+  echo "CONFIG_KPROBES=y" >> "${EXTRA_CFG}"
+  echo "CONFIG_KRETPROBES=y" >> "${EXTRA_CFG}"
+  echo "CONFIG_EXT4_FS=y" >> "${EXTRA_CFG}"
+  echo "CONFIG_HEADERS_INSTALL=y" >> "${EXTRA_CFG}"
+  if [ "${SUSFS_SUPPORT:-false}" = "true" ]; then
+    echo "CONFIG_THREAD_INFO_IN_TASK=y" >> "${EXTRA_CFG}"
+  fi
+fi
+
 if [ "${KPM_SUPPORT:-false}" = "true" ]; then
   echo "CONFIG_KPM=y" >> "${EXTRA_CFG}"
 fi
 
-# KALLSYMS_ALL is enabled by default for every root variant (SukiSU and BakaSU).
-# CONFIG_KALLSYMS itself is always left enabled because KernelPatch and BakaSU
-# need the symbol table. Set KALLSYMS_ALL=false for a leaner non-GKI build.
+# KALLSYMS_ALL is enabled by default for every root variant (SukiSU, BakaSU and
+# FinaSU; FinaSU built-in requires it). CONFIG_KALLSYMS itself is always left
+# enabled because KernelPatch and BakaSU need the symbol table. Set
+# KALLSYMS_ALL=false for a leaner non-GKI build (not supported by FinaSU).
 if is_true "${KALLSYMS_ALL:-true}"; then
   echo "CONFIG_KALLSYMS=y" >> "${EXTRA_CFG}"
   echo "CONFIG_KALLSYMS_ALL=y" >> "${EXTRA_CFG}"
@@ -289,6 +304,21 @@ if [ "${KPM_SUPPORT:-false}" = "true" ] && ! grep -q '^CONFIG_KPM=y' "$KERNEL_OU
   exit 1
 fi
 
+# FinaSU built-in dependencies. CONFIG_KSU=y and KALLSYMS_ALL are checked
+# above; these are the extra options the driver and preinit runner need.
+if [ "${KSU_VARIANT:-sukisu}" = "finasu" ]; then
+  for sym in CONFIG_KPROBES CONFIG_EXT4_FS CONFIG_HEADERS_INSTALL; do
+    if ! grep -q "^${sym}=y" "$KERNEL_OUT/.config"; then
+      echo "${sym}=y did not survive olddefconfig (FinaSU built-in)" >&2
+      exit 1
+    fi
+  done
+  if [ "${SUSFS_SUPPORT:-false}" = "true" ] && ! grep -q '^CONFIG_THREAD_INFO_IN_TASK=y' "$KERNEL_OUT/.config"; then
+    echo "CONFIG_THREAD_INFO_IN_TASK=y did not survive olddefconfig (FinaSU SUSFS)" >&2
+    exit 1
+  fi
+fi
+
 # Verify the requested KALLSYMS_ALL state after olddefconfig.
 if is_true "${KALLSYMS_ALL:-true}"; then
   for sym in CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL; do
@@ -332,4 +362,13 @@ if [ "${DROIDSPACES_SUPPORT:-false}" = "true" ]; then
 fi
 [ -f scripts/setlocalversion ] && sed -i 's/-dirty//g' scripts/setlocalversion || true
 
-make -j"${JOBS}" ${MAKE_ARGS} Image KCFLAGS="-Wno-error"
+if [ "${KSU_VARIANT:-sukisu}" = "finasu" ]; then
+  # FinaSU's preinit runner compiles against the installed UAPI headers under
+  # $(objtree)/usr/include. Generate them now; the Kbuild otherwise silently
+  # disables preinit (and with KSU_REQUIRE_PREINIT=1, fails instead).
+  echo "Installing UAPI headers for FinaSU preinit runner"
+  make ${MAKE_ARGS} headers_install
+  make -j"${JOBS}" ${MAKE_ARGS} KSU_REQUIRE_PREINIT=1 Image KCFLAGS="-Wno-error"
+else
+  make -j"${JOBS}" ${MAKE_ARGS} Image KCFLAGS="-Wno-error"
+fi
