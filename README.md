@@ -1,3 +1,5 @@
+**AI slop has assisted in making this project but the results have been tested manually to ensure functionality**
+
 # SukiPong
 
 Rooted kernel for the **Nothing Phone (2)** (Pong) on **LineageOS**, with [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) root (default) or [BakaSU](https://github.com/Baka-SU/BakaSU) as an opt-in alternative, plus [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) hiding built in. Built locally on **Arch Linux** from the [Pong-Development kernel source](https://github.com/Pong-Development/kernel_nothing_sm8475).
