@@ -59,10 +59,39 @@ state_set() {
   mv "$tmp" "$STATE_FILE"
 }
 
+# True when tracked files in $1 differ from HEAD (index or working tree).
+checkout_dirty() {
+  local dir=$1
+  git -C "$dir" diff --quiet --exit-code 2>/dev/null || return 0
+  git -C "$dir" diff --cached --quiet --exit-code 2>/dev/null || return 0
+  return 1
+}
+
+# Discard local modifications to tracked files in a cached checkout, restoring
+# the pristine tree for $2. The cache is owned by this script: a checkout whose
+# HEAD matches the resolved commit must contain that commit's files, otherwise
+# a stale hand edit in .cache/repos/<name> silently overrides upstream (and a
+# later incremental fetch would discard it anyway via reset --hard).
+reset_cached_checkout() {
+  local dir=$1 sha=$2
+  if checkout_dirty "$dir"; then
+    # The kernel tree is the integration target and is dirty after every
+    # build by design (build.sh resets it before integrating); only warn
+    # about hand-edited source caches such as susfs.
+    if [ "$(basename "$dir")" != kernel ]; then
+      warn "$(basename "$dir"): cached checkout has local modifications; resetting tracked files to ${sha:0:12}"
+    fi
+  fi
+  git -C "$dir" reset -q --hard "$sha" 2>/dev/null \
+    || git -C "$dir" reset -q --hard HEAD
+}
+
 # Resolve a branch, tag, or full commit to a commit SHA. Prints nothing and
-# returns non-zero when offline or when the ref cannot be resolved.
+# returns non-zero when offline or when the ref cannot be resolved. A single
+# failed ls-remote must not silently turn into "use the cached commit": DNS,
+# VPN and GitLab hiccups are common, so retry a few times before giving up.
 resolve_remote_sha() {
-  local url=$1 ref=${2:-} out peeled plain
+  local url=$1 ref=${2:-} out peeled plain candidate attempt
 
   if [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
     printf '%s\n' "${ref,,}"
@@ -71,24 +100,33 @@ resolve_remote_sha() {
 
   is_true "${OFFLINE:-false}" && return 1
 
-  if [ -z "$ref" ]; then
-    out=$(git ls-remote --symref "$url" HEAD 2>/dev/null) || return 1
-    printf '%s\n' "$out" | awk '
-      $2 == "HEAD" && $1 ~ /^[0-9a-f]{40}$/ { print $1; exit }
-    '
-    return 0
-  fi
-
-  out=$(git ls-remote "$url" \
-    "$ref" \
-    "${ref}^{}" \
-    "refs/heads/$ref" \
-    "refs/tags/$ref" \
-    "refs/tags/$ref^{}" 2>/dev/null) || return 1
-
-  peeled=$(printf '%s\n' "$out" | awk '$2 ~ /\^\{\}$/ { print $1; exit }')
-  plain=$(printf '%s\n' "$out" | awk '$2 !~ /\^\{\}$/ { print $1; exit }')
-  printf '%s\n' "${peeled:-$plain}"
+  for attempt in 1 2 3; do
+    candidate=""
+    if [ -z "$ref" ]; then
+      if out=$(git ls-remote --symref "$url" HEAD 2>/dev/null); then
+        candidate=$(printf '%s\n' "$out" | awk '
+          $2 == "HEAD" && $1 ~ /^[0-9a-f]{40}$/ { print $1; exit }
+        ')
+      fi
+    else
+      if out=$(git ls-remote "$url" \
+        "$ref" \
+        "${ref}^{}" \
+        "refs/heads/$ref" \
+        "refs/tags/$ref" \
+        "refs/tags/$ref^{}" 2>/dev/null); then
+        peeled=$(printf '%s\n' "$out" | awk '$2 ~ /\^\{\}$/ { print $1; exit }')
+        plain=$(printf '%s\n' "$out" | awk '$2 !~ /\^\{\}$/ { print $1; exit }')
+        candidate="${peeled:-$plain}"
+      fi
+    fi
+    if [ -n "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    [ "$attempt" -lt 3 ] && sleep 2
+  done
+  return 1
 }
 
 # sync_repo <cache-name> <url> <ref-or-empty> [depth] [soft-fail]
@@ -103,9 +141,8 @@ sync_repo() {
   local dir="$CACHE_DIR/repos/$name"
 
   [ -n "${STATE_FILE:-}" ] || cache_init
-  local remote_sha cached_sha local_sha new_sha
+  local remote_sha local_sha new_sha
 
-  cached_sha=$(state_get "$name" || true)
   local_sha=""
   if [ -d "$dir/.git" ]; then
     local_sha=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
@@ -114,12 +151,17 @@ sync_repo() {
   remote_sha=$(resolve_remote_sha "$url" "$ref" || true)
 
   if is_true "${CHECK_ONLY:-false}"; then
-    if [ -n "$remote_sha" ] && [ "$remote_sha" != "$local_sha" ] && [ "$remote_sha" != "$cached_sha" ]; then
-      log "  $name: update available $(sha_short "$local_sha") -> $(sha_short "$remote_sha")"
-    elif [ -n "$local_sha" ]; then
-      log "  $name: up to date $(sha_short "$local_sha")"
+    if [ -n "$remote_sha" ] && [ "$remote_sha" != "$local_sha" ]; then
+      if [ -n "$local_sha" ]; then
+        log "  $name: update available $(sha_short "$local_sha") -> $(sha_short "$remote_sha")"
+      else
+        log "  $name: not cached (would download $(sha_short "$remote_sha"))"
+      fi
     elif [ -n "$remote_sha" ]; then
-      log "  $name: not cached (would download $(sha_short "$remote_sha"))"
+      log "  $name: up to date $(sha_short "$local_sha")"
+    elif [ -n "$local_sha" ]; then
+      # No remote answer is not "up to date": say the status is unknown.
+      log "  $name: cannot reach $url; cached $(sha_short "$local_sha") (remote status unknown)"
     else
       log "  $name: not cached (remote unavailable)"
     fi
@@ -129,20 +171,27 @@ sync_repo() {
 
   if ! is_true "${REFRESH:-false}" && [ -n "$remote_sha" ] && [ "$remote_sha" = "$local_sha" ]; then
     log "  $name: up to date $(sha_short "$local_sha")"
+    # HEAD matching upstream is not enough: the files the add_*.sh scripts
+    # copy come from the working tree, so restore tracked files that were
+    # edited locally in the cache instead of building from them silently.
+    reset_cached_checkout "$dir" "$local_sha"
     state_set "$name" "$url" "$ref" "$local_sha"
     printf '%s\n' "$local_sha"
     return 0
   fi
 
   if [ -z "$remote_sha" ]; then
+    if is_true "$soft"; then
+      # Let the caller try a mirror before falling back to the cache. The
+      # fallback wrapper owns the last-resort cached-checkout handling.
+      warn "$name: cannot reach $url"
+      return 1
+    fi
     if [ -n "$local_sha" ]; then
       warn "$name: cannot reach $url; using cached $(sha_short "$local_sha")"
+      reset_cached_checkout "$dir" "$local_sha"
       printf '%s\n' "$local_sha"
       return 0
-    fi
-    if is_true "$soft"; then
-      warn "$name: not cached and remote is unavailable ($url)"
-      return 1
     fi
     die "$name: not cached and remote is unavailable ($url)"
   fi
@@ -194,25 +243,43 @@ sync_repo() {
 #
 # Tries the primary URL first, then the fallback when the primary is
 # unreachable or fails mid-transfer. Prints the resolved commit on stdout.
+# Only when neither remote can be reached does it fall back to the cached
+# checkout (reset to its pristine commit); previously a cached checkout made
+# the primary look successful, so the mirror was never tried.
 sync_repo_with_fallback() {
   local name=$1 url=$2 ref=${3:-} fallback=${4:-} sha
+  local dir="$CACHE_DIR/repos/$name"
 
   if sha=$(sync_repo "$name" "$url" "$ref" 1 true); then
     printf '%s\n' "$sha"
     return 0
   fi
 
-  if [ -z "$fallback" ] || [ "$fallback" = "$url" ]; then
-    die "$name: $url is unavailable and no usable fallback is configured"
+  if [ -n "$fallback" ] && [ "$fallback" != "$url" ]; then
+    warn "$name: $url is unavailable; trying fallback $fallback"
+    if sha=$(sync_repo "$name" "$fallback" "$ref" 1 true); then
+      printf '%s\n' "$sha"
+      return 0
+    fi
   fi
 
-  warn "$name: $url is unavailable; trying fallback $fallback"
-  if sha=$(sync_repo "$name" "$fallback" "$ref" 1 true); then
-    printf '%s\n' "$sha"
-    return 0
+  if [ -d "$dir/.git" ]; then
+    sha=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$sha" ]; then
+      warn "$name: cannot reach $url${fallback:+ or $fallback}; using cached $(sha_short "$sha")"
+      reset_cached_checkout "$dir" "$sha"
+      if ! is_true "${CHECK_ONLY:-false}"; then
+        state_set "$name" "$url" "$ref" "$sha"
+      fi
+      printf '%s\n' "$sha"
+      return 0
+    fi
   fi
 
-  die "$name: both $url and $fallback are unavailable"
+  if [ -n "$fallback" ] && [ "$fallback" != "$url" ]; then
+    die "$name: both $url and $fallback are unavailable and no cached checkout is available"
+  fi
+  die "$name: $url is unavailable and no cached checkout is available"
 }
 
 # cache_file <state-key> <url> <destination> <version>

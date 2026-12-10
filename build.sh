@@ -279,6 +279,19 @@ apply_extra_patches() {
     \( -name '*.patch' -o -name '*.diff' \) -print0 | sort -z)
 }
 
+# Restore the cached kernel checkout to its pristine commit. Integration
+# (KSU copy/link, SUSFS/Droidspaces/extra patches) dirties both tracked files
+# and untracked paths in $KERNEL_DIR; the build output itself lives under
+# $KERNEL_OUT, so once packaging is done (or rejects are saved on failure)
+# the tree can -- and should -- be left clean for the next build/inspection.
+clean_kernel_tree() {
+  [ -n "${KERNEL_DIR:-}" ] && [ -d "${KERNEL_DIR:-}/.git" ] \
+    && [ -n "${KERNEL_SHA:-}" ] || return 0
+  log "Restoring kernel tree to a clean state at ${KERNEL_SHA:0:12}"
+  git -C "$KERNEL_DIR" reset -q --hard "$KERNEL_SHA" 2>/dev/null || return 0
+  git -C "$KERNEL_DIR" clean -q -fdx
+}
+
 collect_artifacts() {
   local rc=$?
   set +e
@@ -305,6 +318,10 @@ collect_artifacts() {
   if [ -n "$out" ] && [ -f "$out/.config" ]; then
     cp "$out/.config" "$DIST_DIR/config-$type-SukiPong"
   fi
+  # Rejects/.config are saved above; leave the kernel tree clean regardless
+  # of outcome. (Success and CHECK_ONLY exit before this point: success is
+  # cleaned in main_single, and a check must not modify the tree.)
+  clean_kernel_tree || true
   exit "$rc"
 }
 
@@ -387,6 +404,9 @@ main_single() {
     DROIDSPACES_SHA=$(resolve_remote_sha "$DROIDSPACES_REPO" "$DROIDSPACES_REF" || true)
     if [ -z "$DROIDSPACES_SHA" ]; then
       DROIDSPACES_SHA=$(state_get droidspaces-ref || true)
+      if [ -n "$DROIDSPACES_SHA" ]; then
+        warn "droidspaces: cannot reach $DROIDSPACES_REPO; using cached ${DROIDSPACES_SHA:0:12}"
+      fi
     fi
     [ -n "$DROIDSPACES_SHA" ] || die "Cannot resolve DROIDSPACES_REF=$DROIDSPACES_REF"
     if ! is_true "$CHECK_ONLY"; then
@@ -481,6 +501,8 @@ main_single() {
       warn "boot.img generation failed; the AnyKernel3 zip is still available"
     fi
   fi
+
+  clean_kernel_tree || warn "failed to restore the kernel tree to a clean state"
 
   log "Build complete: $DIST_DIR/SukiPong-$KERNEL_TYPE.zip"
   if [ -f "$DIST_DIR/SukiPong-$KERNEL_TYPE-boot.img" ]; then
