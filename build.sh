@@ -35,10 +35,25 @@ source "$REPO_ROOT/Scripts/lib/cache.sh"
 # ---------------------------------------------------------------------------
 # Defaults
 # ---------------------------------------------------------------------------
-export KERNEL_REPO="${KERNEL_REPO:-https://github.com/Pong-Development/kernel_nothing_sm8475}"
+DEFAULT_KERNEL_REPO="https://github.com/Pong-Development/kernel_nothing_sm8475"
+export KERNEL_REPO="${KERNEL_REPO:-$DEFAULT_KERNEL_REPO}"
 # Empty = the repository's default branch, i.e. its latest commit. Set a
 # branch, tag, or 40-character commit SHA to pin a specific revision.
 export KERNEL_BRANCH="${KERNEL_BRANCH:-}"
+# A different kernel remote gets its own checkout and build output. Sharing
+# .cache/repos/kernel would mix shallow histories and stale objects between
+# unrelated kernels; the default remote keeps the existing paths.
+KERNEL_REPO_NORMALIZED="${KERNEL_REPO%/}"
+KERNEL_REPO_NORMALIZED="${KERNEL_REPO_NORMALIZED%.git}"
+KERNEL_REPO_NORMALIZED="${KERNEL_REPO_NORMALIZED%/}"
+if [ "$KERNEL_REPO_NORMALIZED" = "$DEFAULT_KERNEL_REPO" ]; then
+  KERNEL_CACHE_SLUG=""
+  KERNEL_CACHE_NAME="kernel"
+else
+  KERNEL_CACHE_SLUG=$(repo_cache_slug "$KERNEL_REPO")
+  KERNEL_CACHE_NAME="kernel-$KERNEL_CACHE_SLUG"
+fi
+export KERNEL_CACHE_SLUG KERNEL_CACHE_NAME
 export KERNEL_DEFCONFIG="${KERNEL_DEFCONFIG:-gki_defconfig}"
 export EXTRA_CONFIGS="${EXTRA_CONFIGS:-vendor/waipio_GKI.config vendor/nothing/waipio_GKI.config vendor/debugfs.config}"
 export EXTRA_PATCHES_DIR="${EXTRA_PATCHES_DIR:-}"
@@ -158,7 +173,11 @@ KERNEL_TYPE="${KERNEL_TYPE//[^A-Za-z0-9._-]/-}"
 [ -n "$KERNEL_TYPE" ] || die "KERNEL_TYPE must not be empty"
 export KERNEL_TYPE
 
-export KERNEL_OUT="${KERNEL_OUT:-$CACHE_DIR/out/$KERNEL_TYPE}"
+if [ -n "$KERNEL_CACHE_SLUG" ]; then
+  export KERNEL_OUT="${KERNEL_OUT:-$CACHE_DIR/out/$KERNEL_TYPE-$KERNEL_CACHE_SLUG}"
+else
+  export KERNEL_OUT="${KERNEL_OUT:-$CACHE_DIR/out/$KERNEL_TYPE}"
+fi
 if [ -z "${JOBS:-}" ]; then
   JOBS=$(( $(nproc) / 2 ))
   [ "$JOBS" -lt 1 ] && JOBS=1
@@ -344,11 +363,11 @@ main_single() {
   check_tools
 
   local prev_kernel_sha
-  prev_kernel_sha=$(state_get kernel || true)
+  prev_kernel_sha=$(state_get "$KERNEL_CACHE_NAME" || true)
 
   log "Resolving sources (cache: $CACHE_DIR)"
-  KERNEL_DIR="$CACHE_DIR/repos/kernel"
-  KERNEL_SHA=$(sync_repo kernel "$KERNEL_REPO" "$KERNEL_BRANCH")
+  KERNEL_DIR="$CACHE_DIR/repos/$KERNEL_CACHE_NAME"
+  KERNEL_SHA=$(sync_repo "$KERNEL_CACHE_NAME" "$KERNEL_REPO" "$KERNEL_BRANCH")
   export KERNEL_DIR KERNEL_SHA
 
   ANYKERNEL_REPO_DIR="$CACHE_DIR/repos/anykernel3"

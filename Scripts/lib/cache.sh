@@ -29,6 +29,25 @@ sha_short() {
   printf '%s' "${1:0:12}"
 }
 
+# repo_cache_slug <url>
+#
+# Prints a filesystem-safe suffix derived from a repository URL. Forks and
+# mirrors often share a basename, so a short hash of the full URL is appended
+# to keep their caches in separate directories.
+repo_cache_slug() {
+  local url=$1 name hash
+  name="${url%/}"
+  name="${name%.git}"
+  name="${name##*/}"
+  name="${name##*:}"
+  name="${name,,}"
+  name=$(printf '%s' "$name" \
+    | sed -e 's/[^a-z0-9._-]/-/g' -e 's/--*/-/g' -e 's/^[-._]*//' -e 's/[-._]*$//')
+  [ -n "$name" ] || name=repo
+  hash=$(printf '%s' "$url" | sha256sum | awk '{ print substr($1, 1, 8) }')
+  printf '%s-%s\n' "$name" "$hash"
+}
+
 cache_init() {
   : "${CACHE_DIR:?CACHE_DIR is not set}"
   mkdir -p "$CACHE_DIR"/{repos,processed,patches,staging,bin,out}
@@ -78,9 +97,10 @@ reset_cached_checkout() {
     # The kernel tree is the integration target and is dirty after every
     # build by design (build.sh resets it before integrating); only warn
     # about hand-edited source caches such as susfs.
-    if [ "$(basename "$dir")" != kernel ]; then
-      warn "$(basename "$dir"): cached checkout has local modifications; resetting tracked files to ${sha:0:12}"
-    fi
+    case "$(basename "$dir")" in
+      kernel|kernel-*) ;;
+      *) warn "$(basename "$dir"): cached checkout has local modifications; resetting tracked files to ${sha:0:12}" ;;
+    esac
   fi
   git -C "$dir" reset -q --hard "$sha" 2>/dev/null \
     || git -C "$dir" reset -q --hard HEAD

@@ -3,6 +3,8 @@
 ## Unreleased - Local Arch Linux builds
 
 ## Changes
+- SUSFS patches for Android 17 / kernel 6.18 are adapted to the reworked `show_smaps_rollup()` loop instead of rejecting
+- A non-default `KERNEL_REPO` now gets its own `.cache/repos/kernel-<repo>-<hash>/` checkout and matching `.cache/out/<type>-<repo>-<hash>/` build output, instead of sharing (and mixing) the default kernel's cache directories
 - Renamed the project to **SukiPong**; zips/boot images are now `SukiPong-<type>.*`, and the cache override is `SUKIPONG_CACHE` (`BAKAPONG_CACHE` is still accepted)
 - [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) is now the default root; [BakaSU](https://github.com/Baka-SU/BakaSU) is opt-in with `KSU_VARIANT=bakasu`. BakaSU artifacts get a `-BakaSU` suffix so they never overwrite the default SukiSU release names
 - [FinaSU](https://github.com/LyraVoid/FinaSU) built-in support via `KSU_VARIANT=finasu` (`FINASU_REF`, default `dev`): the kernel directory is integrated as `drivers/kernelsu` with `CONFIG_KSU=y`, so it reports as Built-In instead of LKM. FinaSU artifacts get a `-FinaSU` suffix. Built-in requires `KALLSYMS_ALL=true`; KPM is rejected together with FinaSU

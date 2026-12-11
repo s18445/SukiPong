@@ -82,10 +82,106 @@ with open(dst, "w", encoding="utf-8", errors="surrogateescape") as fh:
     fh.writelines(out)
 PY
 
+# Linux 6.18 reworked the show_smaps_rollup() VMA loop. The
+# gki-android17-6.18 patch still carries hunks against the old loop, which
+# reject rather than apply. When the new layout is present, drop those two
+# hunks here and insert the equivalent SUS_MAP skip after patching.
+python3 - "$fixed_patch" "$KERNEL_DIR/fs/proc/task_mmu.c" <<'PY'
+import sys
+
+patch_path, target_path = sys.argv[1:3]
+old_loop = (
+    "\t\t\t/* Case 3 above */\n"
+    "\t\t\tif (!vma)\n"
+    "\t\t\t\tbreak;\n"
+    "\n"
+    "\t\t\t/* Case 1 and 2 above */\n"
+    "\t\t\tif (vma->vm_start >= last_vma_end) {\n"
+)
+with open(target_path, encoding="utf-8", errors="surrogateescape") as fh:
+    if old_loop not in fh.read():
+        sys.exit(0)
+
+with open(patch_path, encoding="utf-8", errors="surrogateescape") as fh:
+    lines = fh.readlines()
+
+out = []
+dropped = 0
+i = 0
+while i < len(lines):
+    if lines[i].startswith("@@ ") and "show_smaps_rollup" in lines[i]:
+        i += 1
+        while i < len(lines) \
+              and not lines[i].startswith("@@ ") \
+              and not lines[i].startswith("diff --git "):
+            i += 1
+        dropped += 1
+        continue
+    out.append(lines[i])
+    i += 1
+
+if dropped not in (0, 2):
+    sys.exit(
+        "add_susfs.sh: expected 0 or 2 pre-6.18 show_smaps_rollup hunks, dropped %d"
+        % dropped
+    )
+
+with open(patch_path, "w", encoding="utf-8", errors="surrogateescape") as fh:
+    fh.writelines(out)
+if dropped:
+    sys.stderr.write(
+        "add_susfs.sh: replaced pre-6.18 show_smaps_rollup hunks with a 6.18-compatible skip\n"
+    )
+PY
+
 if is_true "${SUSFS_FORCE:-false}"; then
   patch -p1 --force < "$fixed_patch" || echo "Continuing despite patch failure"
 else
   patch -p1 < "$fixed_patch"
 fi
+
+# Add the SUS_MAP skip for the reworked loop: advance past a sus_map VMA
+# without gathering its stats, matching what the dropped hunks did.
+python3 - "$KERNEL_DIR/fs/proc/task_mmu.c" <<'PY'
+import sys
+
+path = sys.argv[1]
+old_loop = (
+    "\t\t\t/* Case 3 above */\n"
+    "\t\t\tif (!vma)\n"
+    "\t\t\t\tbreak;\n"
+    "\n"
+    "\t\t\t/* Case 1 and 2 above */\n"
+    "\t\t\tif (vma->vm_start >= last_vma_end) {\n"
+)
+new_loop = (
+    "\t\t\t/* Case 3 above */\n"
+    "\t\t\tif (!vma)\n"
+    "\t\t\t\tbreak;\n"
+    "\n"
+    "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+    "\t\t\tif (vma->vm_file &&\n"
+    "\t\t\t    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {\n"
+    "\t\t\t\tlast_vma_end = vma->vm_end;\n"
+    "\t\t\t\tcontinue;\n"
+    "\t\t\t}\n"
+    "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+    "\n"
+    "\t\t\t/* Case 1 and 2 above */\n"
+    "\t\t\tif (vma->vm_start >= last_vma_end) {\n"
+)
+with open(path, encoding="utf-8", errors="surrogateescape") as fh:
+    text = fh.read()
+func_start = text.find("static int show_smaps_rollup")
+if func_start < 0:
+    sys.exit(0)
+func_end = text.find("\nstatic ", func_start + 1)
+func = text[func_start:] if func_end < 0 else text[func_start:func_end]
+if "SUSFS_IS_INODE_SUS_MAP" in func or old_loop not in text:
+    sys.exit(0)
+with open(path, "w", encoding="utf-8", errors="surrogateescape") as fh:
+    fh.write(text.replace(old_loop, new_loop, 1))
+sys.stderr.write("add_susfs.sh: added 6.18 SUS_MAP skip to show_smaps_rollup()\n")
+PY
 
 log "SUSFS $SUSFS_BRANCH applied"

@@ -301,9 +301,11 @@ Sources are cached inside this repository in `.cache/` (override with
 commit and only fetches when it changed; pinned commits are downloaded once and
 never re-fetched. The kernel tree is reset to the cached commit before each
 build, while each variant keeps its own build output under `.cache/out/` for
-incremental rebuilds. The stock `boot.img` used for the fastboot image is
-cached under `.cache/stock/` and only re-downloaded when LineageOS publishes a
-new build for the device.
+incremental rebuilds. Different `KERNEL_REPO` remotes are cached in separate
+`.cache/repos/kernel-<repo>-<hash>/` directories with matching build output, so
+switching kernels never reuses another kernel's checkout or objects. The stock
+`boot.img` used for the fastboot image is cached under `.cache/stock/` and only
+re-downloaded when LineageOS publishes a new build for the device.
 
 Useful checks:
 
