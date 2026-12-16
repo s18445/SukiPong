@@ -20,6 +20,20 @@ source "$SCRIPT_DIR/lib/cache.sh"
 
 FINASU_REF="${FINASU_REF:-dev}"
 
+# Only the SUSFS Inline backend needs the kernel's dead CONFIG_KSU_MANUAL_HOOK
+# call sites removed; its static check rejects those references. Tracepoint
+# does not need that source change, so leave the tree untouched for it.
+HOOK_BACKEND="${KSU_HOOK_BACKEND:-auto}"
+HOOK_BACKEND="${HOOK_BACKEND,,}"
+HOOK_BACKEND="${HOOK_BACKEND//-/_}"
+if [ "$HOOK_BACKEND" = "auto" ]; then
+  if is_true "${SUSFS_SUPPORT:-false}"; then
+    HOOK_BACKEND="susfs_inline"
+  else
+    HOOK_BACKEND="tracepoint"
+  fi
+fi
+
 if [ ! -d "$FINASU_DIR/kernel" ]; then
   die "FinaSU kernel directory not found: $FINASU_DIR/kernel"
 fi
@@ -224,7 +238,9 @@ grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG" \
 # CONFIG_KSU_MANUAL_HOOK call sites. The SUSFS Inline hook-site check rejects
 # files that still contain those blocks, and they are only dead code for
 # FinaSU anyway. Strip them so SUSFS applies to a clean function layout and
-# the inline backend check passes.
+# the inline backend check passes. The Tracepoint backend keeps the original
+# source; there is no reason to rewrite it for a dead code path.
+if [ "$HOOK_BACKEND" = "susfs_inline" ]; then
 python3 - <<'PY'
 import pathlib
 import sys
@@ -275,5 +291,6 @@ if removed:
         % removed
     )
 PY
+fi
 
 log "FinaSU $FINASU_REF at ${FINASU_SHA:0:12} copied into $KSU_DST (built-in, manager key ${FINASU_MANAGER_SIZE})"
