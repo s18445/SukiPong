@@ -184,12 +184,23 @@ tag or commit and defaults to `builtin-new`, which carries both KPM and the
 if you disable SUSFS (`SUSFS_SUPPORT=false`); `main` uses kprobes and has no
 SUSFS Kconfig. A build that asks for SUSFS with a ref that lacks
 `CONFIG_KSU_SUSFS` fails with a clear message instead of silently dropping it.
+When SUSFS is enabled, SukiSU uses its SUSFS Inline hook backend
+(`CONFIG_KSU_SUSFS_INLINE_HOOK=y`). Without SUSFS, `builtin-new` uses the ARM64
+branch-link backend and `main` uses kprobes.
 
 ```bash
 ./build.sh
 KSU_VARIANT=bakasu ./build.sh
 SUSFS_SUPPORT=false SUKISU_REF=main ./build.sh
 ```
+
+### BakaSU
+
+BakaSU is an alternative KernelSU-based root implementation
+([BakaSU](https://github.com/Baka-SU/BakaSU)). Use `KSU_VARIANT=bakasu` to build
+it instead of SukiSU Nova. When SUSFS is enabled, the build selects BakaSU's SUSFS
+Inline hook (`CONFIG_KSU_SUSFS=y`) instead of its Tracepoint or Manual hook.
+With `SUSFS_SUPPORT=false`, BakaSU falls back to its Kconfig default.
 
 ### FinaSU
 
@@ -204,8 +215,10 @@ forces `CONFIG_KSU=y`, so the manager reports **Built-In** rather than LKM. The
 build also enables the options a built-in FinaSU needs (`KPROBES`, `EXT4_FS`,
 `HEADERS_INSTALL`, `KALLSYMS_ALL`, and `THREAD_INFO_IN_TASK` for SUSFS), installs
 the UAPI headers for the preinit runner, and passes `KSU_REQUIRE_PREINIT=1`.
-Built-in FinaSU uses the Tracepoint syscall backend by default; the SUSFS Inline
-backend is a FinaSU-side compile-time choice this script does not enable.
+Built-in FinaSU uses the SUSFS Inline syscall backend by default when SUSFS is
+enabled (`CONFIG_KSU_HOOK_SUSFS_INLINE=y`), and the Tracepoint backend when
+`SUSFS_SUPPORT=false`. SUSFS Inline is the default hook backend for all three
+root variants whenever SUSFS is enabled.
 
 The kernel trusts the official FinaSU manager signing certificate by default, so
 the [FinaSU Manager](https://github.com/LyraVoid/FinaSU/releases/latest) reports

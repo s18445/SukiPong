@@ -209,7 +209,26 @@ if grep -q '^\(# \)\?CONFIG_LLVM_POLLY\b' "$KERNEL_OUT/.config"; then
 fi
 
 if [ "${SUSFS_SUPPORT:-false}" = "true" ]; then
+  # SUSFS Inline is the default hook backend for every root variant when SUSFS
+  # is enabled. Each variant exposes it through a different symbol:
+  # - SukiSU builtin-new: CONFIG_KSU_SUSFS_INLINE_HOOK
+  # - FinaSU: CONFIG_KSU_HOOK_SUSFS_INLINE
+  # - BakaSU: CONFIG_KSU_SUSFS (one of its hook-method choice entries)
+  # Explicitly clear BakaSU's Tracepoint/Manual choices because the kernel's
+  # gki_defconfig pre-enables CONFIG_KSU_MANUAL_HOOK. Also ensure the common
+  # THREAD_INFO_IN_TASK dependency is present for BakaSU and FinaSU.
+  echo "CONFIG_THREAD_INFO_IN_TASK=y" >> "${EXTRA_CFG}"
   echo "CONFIG_KSU_SUSFS=y" >> "${EXTRA_CFG}"
+  echo "# CONFIG_KSU_MANUAL_HOOK is not set" >> "${EXTRA_CFG}"
+  echo "# CONFIG_KSU_TRACEPOINT_HOOK is not set" >> "${EXTRA_CFG}"
+  case "${KSU_VARIANT:-sukisu}" in
+    sukisu)
+      echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y" >> "${EXTRA_CFG}"
+      ;;
+    finasu)
+      echo "CONFIG_KSU_HOOK_SUSFS_INLINE=y" >> "${EXTRA_CFG}"
+      ;;
+  esac
 fi
 
 # SukiSU's main branch uses kprobes; builtin-new uses manual/inline hooks.
@@ -233,17 +252,14 @@ if [ "${KSU_VARIANT:-sukisu}" = "sukisu" ]; then
 fi
 
 # FinaSU built-in: Kconfig depends on KPROBES and EXT4_FS, and the preinit
-# runner needs the installed UAPI headers. THREAD_INFO_IN_TASK is only needed
-# for the SUSFS feature layer. The default Tracepoint hook backend additionally
-# needs HAVE_SYSCALL_TRACEPOINTS (already selected on this ARM64 GKI kernel).
+# runner needs the installed UAPI headers. The SUSFS config block above selects
+# its SUSFS Inline backend when SUSFS is enabled; otherwise its Tracepoint
+# default is used.
 if [ "${KSU_VARIANT:-sukisu}" = "finasu" ]; then
   echo "CONFIG_KPROBES=y" >> "${EXTRA_CFG}"
   echo "CONFIG_KRETPROBES=y" >> "${EXTRA_CFG}"
   echo "CONFIG_EXT4_FS=y" >> "${EXTRA_CFG}"
   echo "CONFIG_HEADERS_INSTALL=y" >> "${EXTRA_CFG}"
-  if [ "${SUSFS_SUPPORT:-false}" = "true" ]; then
-    echo "CONFIG_THREAD_INFO_IN_TASK=y" >> "${EXTRA_CFG}"
-  fi
 fi
 
 if [ "${KPM_SUPPORT:-false}" = "true" ]; then
@@ -279,12 +295,37 @@ if ! grep -q '^CONFIG_KSU=y' "$KERNEL_OUT/.config"; then
   exit 1
 fi
 
-if [ "${SUSFS_SUPPORT:-false}" = "true" ] && ! grep -q '^CONFIG_KSU_SUSFS=y' "$KERNEL_OUT/.config"; then
-  echo "CONFIG_KSU_SUSFS=y did not survive olddefconfig" >&2
-  if [ "${KSU_VARIANT:-sukisu}" = "sukisu" ]; then
-    echo "SukiSU main has no CONFIG_KSU_SUSFS; use SUKISU_REF=builtin-new or SUSFS_SUPPORT=false." >&2
+if [ "${SUSFS_SUPPORT:-false}" = "true" ]; then
+  if ! grep -q '^CONFIG_KSU_SUSFS=y' "$KERNEL_OUT/.config"; then
+    echo "CONFIG_KSU_SUSFS=y did not survive olddefconfig" >&2
+    if [ "${KSU_VARIANT:-sukisu}" = "sukisu" ]; then
+      echo "SukiSU main has no CONFIG_KSU_SUSFS; use SUKISU_REF=builtin-new or SUSFS_SUPPORT=false." >&2
+    fi
+    exit 1
   fi
-  exit 1
+  # Verify the selected hook backend is SUSFS Inline for every variant.
+  case "${KSU_VARIANT:-sukisu}" in
+    sukisu)
+      if grep -q '^config KSU_SUSFS_INLINE_HOOK$' "$KSU_KCONFIG" 2>/dev/null \
+          && ! grep -q '^CONFIG_KSU_SUSFS_INLINE_HOOK=y' "$KERNEL_OUT/.config"; then
+        echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y did not survive olddefconfig (SukiSU SUSFS Inline)" >&2
+        exit 1
+      fi
+      ;;
+    finasu)
+      if ! grep -q '^CONFIG_KSU_HOOK_SUSFS_INLINE=y' "$KERNEL_OUT/.config"; then
+        echo "CONFIG_KSU_HOOK_SUSFS_INLINE=y did not survive olddefconfig (FinaSU SUSFS Inline)" >&2
+        exit 1
+      fi
+      ;;
+    bakasu)
+      if grep -q '^CONFIG_KSU_MANUAL_HOOK=y' "$KERNEL_OUT/.config" \
+          || grep -q '^CONFIG_KSU_TRACEPOINT_HOOK=y' "$KERNEL_OUT/.config"; then
+        echo "BakaSU selected Tracepoint/Manual instead of SUSFS Inline" >&2
+        exit 1
+      fi
+      ;;
+  esac
 fi
 
 if [ "${KSU_VARIANT:-sukisu}" = "sukisu" ] && [ -n "$KSU_KCONFIG" ]; then

@@ -220,4 +220,60 @@ grep -q "kernelsu" "$DRIVER_MAKEFILE" \
 grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG" \
   || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
 
+# FinaSU uses the Tracepoint or SUSFS Inline backend, never the kernel's
+# CONFIG_KSU_MANUAL_HOOK call sites. The SUSFS Inline hook-site check rejects
+# files that still contain those blocks, and they are only dead code for
+# FinaSU anyway. Strip them so SUSFS applies to a clean function layout and
+# the inline backend check passes.
+python3 - <<'PY'
+import pathlib
+import sys
+
+files = (
+    "drivers/input/input.c",
+    "fs/exec.c",
+    "fs/open.c",
+    "fs/read_write.c",
+    "fs/stat.c",
+    "kernel/reboot.c",
+    "kernel/sys.c",
+)
+removed = 0
+for rel in files:
+    path = pathlib.Path(rel)
+    if not path.is_file():
+        continue
+    lines = path.read_text(encoding="utf-8", errors="surrogateescape").splitlines(keepends=True)
+    out = []
+    i = 0
+    changed = False
+    while i < len(lines):
+        if lines[i].strip() == "#ifdef CONFIG_KSU_MANUAL_HOOK":
+            depth = 1
+            i += 1
+            while i < len(lines) and depth:
+                stripped = lines[i].strip()
+                if stripped.startswith("#if"):
+                    depth += 1
+                elif stripped.startswith("#endif"):
+                    depth -= 1
+                i += 1
+            removed += 1
+            changed = True
+            # Avoid leaving double blank lines where the block was removed.
+            if out and not out[-1].strip() and i < len(lines) and not lines[i].strip():
+                i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    if changed:
+        path.write_text("".join(out), encoding="utf-8", errors="surrogateescape")
+
+if removed:
+    sys.stderr.write(
+        "add_finasu.sh: stripped %d CONFIG_KSU_MANUAL_HOOK block(s) from kernel source\n"
+        % removed
+    )
+PY
+
 log "FinaSU $FINASU_REF at ${FINASU_SHA:0:12} copied into $KSU_DST (built-in, manager key ${FINASU_MANAGER_SIZE})"
