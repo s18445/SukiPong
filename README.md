@@ -127,6 +127,7 @@ variables already exported in the shell win over the file.
 | `FINASU_REF` | empty | FinaSU ref |
 | `FINASU_REPO` | `https://github.com/LyraVoid/FinaSU.git` | FinaSU source |
 | `KSU_VARIANT` | `sukisu` | Root variant (`sukisu`/`bakasu`/`finasu`) |
+| `KSU_HOOK_BACKEND` | `auto` | Hook backend override (see below) |
 | `SUKISU_REF` | `builtin-new` | SukiSU ref |
 | `SUKISU_REPO` | `https://github.com/SukiSU-Nova/SukiSU-Nova.git` | SukiSU source |
 | `KPM_SUPPORT` | `false` | Enable KPM (SukiSU only) |
@@ -186,7 +187,8 @@ SUSFS Kconfig. A build that asks for SUSFS with a ref that lacks
 `CONFIG_KSU_SUSFS` fails with a clear message instead of silently dropping it.
 When SUSFS is enabled, SukiSU uses its SUSFS Inline hook backend
 (`CONFIG_KSU_SUSFS_INLINE_HOOK=y`). Without SUSFS, `builtin-new` uses the ARM64
-branch-link backend and `main` uses kprobes.
+branch-link backend and `main` uses kprobes. Override the backend with
+`KSU_HOOK_BACKEND` (see [Hook backend](#hook-backend)).
 
 ```bash
 ./build.sh
@@ -200,7 +202,8 @@ BakaSU is an alternative KernelSU-based root implementation
 ([BakaSU](https://github.com/Baka-SU/BakaSU)). Use `KSU_VARIANT=bakasu` to build
 it instead of SukiSU Nova. When SUSFS is enabled, the build selects BakaSU's SUSFS
 Inline hook (`CONFIG_KSU_SUSFS=y`) instead of its Tracepoint or Manual hook.
-With `SUSFS_SUPPORT=false`, BakaSU falls back to its Kconfig default.
+With `SUSFS_SUPPORT=false`, BakaSU uses Tracepoint unless
+`KSU_HOOK_BACKEND=manual` is set.
 
 ### FinaSU
 
@@ -218,7 +221,8 @@ the UAPI headers for the preinit runner, and passes `KSU_REQUIRE_PREINIT=1`.
 Built-in FinaSU uses the SUSFS Inline syscall backend by default when SUSFS is
 enabled (`CONFIG_KSU_HOOK_SUSFS_INLINE=y`), and the Tracepoint backend when
 `SUSFS_SUPPORT=false`. SUSFS Inline is the default hook backend for all three
-root variants whenever SUSFS is enabled.
+root variants whenever SUSFS is enabled; `KSU_HOOK_BACKEND=tracepoint` selects
+FinaSU's Tracepoint backend even with SUSFS enabled.
 
 The kernel trusts the official FinaSU manager signing certificate by default, so
 the [FinaSU Manager](https://github.com/LyraVoid/FinaSU/releases/latest) reports
@@ -239,6 +243,28 @@ enough that the patch does not apply, set `SUSFS_SUPPORT=false` (or
 KSU_VARIANT=finasu ./build.sh
 FINASU_REF=dev KSU_VARIANT=finasu ./build.sh
 SUSFS_SUPPORT=false KSU_VARIANT=finasu ./build.sh
+```
+
+### Hook backend
+
+`KSU_HOOK_BACKEND` selects the root hook backend. The default `auto` uses SUSFS
+Inline whenever `SUSFS_SUPPORT=true`; with `SUSFS_SUPPORT=false` it uses
+branch-link for SukiSU `builtin-new`, kprobes for SukiSU `main`, and Tracepoint
+for BakaSU/FinaSU. Hyphenated aliases such as `susfs-inline` are accepted.
+
+| `KSU_HOOK_BACKEND` | Variant | Requirement |
+|---|---|---|
+| `susfs_inline` | SukiSU, BakaSU, FinaSU | `SUSFS_SUPPORT=true` |
+| `tracepoint` | FinaSU; BakaSU | FinaSU allows SUSFS; BakaSU requires `SUSFS_SUPPORT=false` |
+| `manual` | BakaSU | `SUSFS_SUPPORT=false` |
+| `branch_link` | SukiSU `builtin-new` | `SUSFS_SUPPORT=false` |
+| `tamper_syscall_table` | SukiSU `builtin-new` | `SUSFS_SUPPORT=false` |
+| `kprobes` | SukiSU `main` | `SUSFS_SUPPORT=false` |
+
+```bash
+KSU_VARIANT=finasu KSU_HOOK_BACKEND=tracepoint ./build.sh    # SUSFS + Tracepoint
+SUSFS_SUPPORT=false KSU_HOOK_BACKEND=manual KSU_VARIANT=bakasu ./build.sh
+SUSFS_SUPPORT=false KSU_HOOK_BACKEND=branch_link ./build.sh
 ```
 
 ### KPM

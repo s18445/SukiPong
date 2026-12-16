@@ -80,6 +80,9 @@ case "${KSU_VARIANT,,}" in
   *) die "KSU_VARIANT must be bakasu, sukisu, or finasu, got: $KSU_VARIANT" ;;
 esac
 log "Root variant: $KSU_VARIANT"
+# Hook backend override. auto selects SUSFS Inline when SUSFS is enabled and
+# the variant's normal fallback otherwise; other values are validated below.
+export KSU_HOOK_BACKEND="${KSU_HOOK_BACKEND:-auto}"
 export SUKISU_REPO="${SUKISU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova.git}"
 # Branch, tag, or 40-character commit. builtin-new is the default because it
 # carries both KPM and the CONFIG_KSU_SUSFS options used by the SUSFS patch.
@@ -208,6 +211,56 @@ validate_booleans() {
       export "$var=false"
     fi
   done
+}
+
+validate_hook_backend() {
+  local backend="${KSU_HOOK_BACKEND,,}"
+  backend="${backend//-/_}"
+  case "$backend" in
+    auto|susfs_inline|tracepoint|manual|branch_link|tamper_syscall_table|kprobes) ;;
+    *)
+      die "KSU_HOOK_BACKEND must be auto, susfs_inline, tracepoint, manual, branch_link, tamper_syscall_table, or kprobes (got: $KSU_HOOK_BACKEND)"
+      ;;
+  esac
+  export KSU_HOOK_BACKEND="$backend"
+
+  case "$backend" in
+    auto) ;;
+    susfs_inline)
+      is_true "$SUSFS_SUPPORT" \
+        || die "KSU_HOOK_BACKEND=susfs_inline requires SUSFS_SUPPORT=true"
+      ;;
+    tracepoint)
+      case "$KSU_VARIANT" in
+        finasu) ;;
+        bakasu)
+          is_true "$SUSFS_SUPPORT" \
+            && die "KSU_HOOK_BACKEND=tracepoint requires SUSFS_SUPPORT=false for BakaSU (SUSFS uses its inline hook backend)"
+          ;;
+        sukisu)
+          die "KSU_HOOK_BACKEND=tracepoint is not supported by SukiSU; use branch_link/tamper_syscall_table, or SUKISU_REF=main with kprobes"
+          ;;
+      esac
+      ;;
+    manual)
+      [ "$KSU_VARIANT" = "bakasu" ] \
+        || die "KSU_HOOK_BACKEND=manual is only supported by KSU_VARIANT=bakasu"
+      is_true "$SUSFS_SUPPORT" \
+        && die "KSU_HOOK_BACKEND=manual requires SUSFS_SUPPORT=false"
+      ;;
+    branch_link|tamper_syscall_table)
+      [ "$KSU_VARIANT" = "sukisu" ] \
+        || die "KSU_HOOK_BACKEND=$backend is only supported by KSU_VARIANT=sukisu"
+      is_true "$SUSFS_SUPPORT" \
+        && die "KSU_HOOK_BACKEND=$backend requires SUSFS_SUPPORT=false (SUSFS uses inline hooks)"
+      ;;
+    kprobes)
+      [ "$KSU_VARIANT" = "sukisu" ] \
+        || die "KSU_HOOK_BACKEND=kprobes is only supported by KSU_VARIANT=sukisu"
+      is_true "$SUSFS_SUPPORT" \
+        && die "KSU_HOOK_BACKEND=kprobes requires SUSFS_SUPPORT=false"
+      ;;
+  esac
 }
 
 check_arch() {
@@ -548,6 +601,7 @@ main_single() {
 # Entry point
 # ---------------------------------------------------------------------------
 validate_booleans
+validate_hook_backend
 
 if is_true "$BUILD_ALL"; then
   is_true "$INSTALL_DEPS" && install_deps
@@ -580,6 +634,7 @@ if is_true "$BUILD_ALL"; then
     if ! env \
       BUILD_ALL=false \
       KSU_VARIANT="$KSU_VARIANT" \
+      KSU_HOOK_BACKEND="$KSU_HOOK_BACKEND" \
       KPM_SUPPORT="$KPM_SUPPORT" \
       KERNEL_TYPE="$type$root_suffix" \
       KERNEL_OUT= \
