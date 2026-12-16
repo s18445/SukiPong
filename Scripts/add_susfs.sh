@@ -36,7 +36,8 @@ susfs_patch="$SUSFS_DIR/kernel_patches/50_add_susfs_in_${SUSFS_BRANCH}.patch"
 # the hunk counts (12/37 -> 14/39). If upstream already ships the fixed
 # hunk, the copy is left unchanged.
 fixed_patch=$(mktemp)
-trap 'rm -f "$fixed_patch"' EXIT
+backup_dir=$(mktemp -d)
+trap 'rm -rf "$fixed_patch" "$backup_dir"' EXIT
 python3 - "$susfs_patch" "$fixed_patch" <<'PY'
 import sys
 
@@ -134,10 +135,115 @@ if dropped:
     )
 PY
 
+mapfile -t patched_files < <(sed -n 's#^+++ b/##p' "$fixed_patch" | sort -u)
+for rel in "${patched_files[@]}"; do
+  [ -f "$KERNEL_DIR/$rel" ] || continue
+  mkdir -p "$backup_dir/$(dirname "$rel")"
+  cp -a "$KERNEL_DIR/$rel" "$backup_dir/$rel"
+done
+restore_patched_files() {
+  local rel
+  for rel in "${patched_files[@]}"; do
+    if [ -f "$backup_dir/$rel" ]; then
+      cp -a "$backup_dir/$rel" "$KERNEL_DIR/$rel"
+    fi
+    rm -f "$KERNEL_DIR/$rel.rej" "$KERNEL_DIR/$rel.orig"
+  done
+}
+
+patch_args=(-p1 --batch)
 if is_true "${SUSFS_FORCE:-false}"; then
-  patch -p1 --force < "$fixed_patch" || echo "Continuing despite patch failure"
-else
-  patch -p1 < "$fixed_patch"
+  patch_args+=(--force)
+fi
+
+if ! patch "${patch_args[@]}" < "$fixed_patch"; then
+  # Fallback for kernels whose fs/exec.c carries BakaSU's
+  # CONFIG_KSU_MANUAL_HOOK hooks inside do_execveat_common(). The SUSFS hunk
+  # expects only the plain function body, so its context rejects there. Undo
+  # the partial normal attempt, then insert the existing manual-hook block into
+  # a copy of the hunk as unchanged context and retry. The block is preserved
+  # in the patched result and SUSFS applies alongside it.
+  warn "SUSFS patch did not apply cleanly; restoring files and retrying with fs/exec.c manual-hook compatibility fix"
+  restore_patched_files
+  python3 - "$fixed_patch" "$KERNEL_DIR/fs/exec.c" <<'PY'
+import re
+import sys
+
+patch_path, target_path = sys.argv[1:3]
+
+manual_block = (
+    "#ifdef CONFIG_KSU_MANUAL_HOOK\n"
+    "\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n"
+    "#endif\n"
+    "\n"
+)
+
+with open(target_path, encoding="utf-8", errors="surrogateescape") as fh:
+    target = fh.read()
+
+func_marker = "static int do_execveat_common(int fd, struct filename *filename,"
+func_idx = target.find(func_marker)
+if func_idx < 0:
+    sys.exit(0)
+if manual_block not in target[func_idx:func_idx + 1500]:
+    sys.exit(0)
+
+with open(patch_path, encoding="utf-8", errors="surrogateescape") as fh:
+    lines = fh.readlines()
+
+in_exec = False
+hunk_start = hunk_end = None
+for i, line in enumerate(lines):
+    if line.startswith("diff --git "):
+        in_exec = line.startswith("diff --git a/fs/exec.c ")
+    elif in_exec and line.startswith("@@ "):
+        j = i + 1
+        while j < len(lines) and not lines[j].startswith(("@@ ", "diff --git ")):
+            j += 1
+        body = lines[i + 1:j]
+        if any(l.startswith("+\tbool is_su_session = false;") for l in body):
+            hunk_start, hunk_end = i, j
+            break
+
+if hunk_start is None:
+    sys.exit(0)
+
+body = lines[hunk_start + 1:hunk_end]
+if any(l == " #ifdef CONFIG_KSU_MANUAL_HOOK\n" for l in body):
+    sys.exit(0)
+insert_at = next(
+    (k for k, l in enumerate(body) if l == " \tif (IS_ERR(filename))\n"),
+    None,
+)
+if insert_at is None:
+    sys.exit(0)
+
+body[insert_at:insert_at] = [" " + l for l in manual_block.splitlines(keepends=True)]
+
+match = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)", lines[hunk_start])
+old_start, new_start = int(match.group(1)), int(match.group(3))
+tail = lines[hunk_start][match.end():]
+old_count = sum(1 for l in body if l.startswith((" ", "-")))
+new_count = sum(1 for l in body if l.startswith((" ", "+")))
+lines[hunk_start] = "@@ -%d,%d +%d,%d @@%s" % (
+    old_start, old_count, new_start, new_count, tail,
+)
+lines[hunk_start + 1:hunk_end] = body
+
+with open(patch_path, "w", encoding="utf-8", errors="surrogateescape") as fh:
+    fh.writelines(lines)
+sys.stderr.write(
+    "add_susfs.sh: adapted fs/exec.c do_execveat_common hunk for "
+    "CONFIG_KSU_MANUAL_HOOK layout\n"
+)
+PY
+  if ! patch "${patch_args[@]}" < "$fixed_patch"; then
+    if is_true "${SUSFS_FORCE:-false}"; then
+      warn "SUSFS patch failed even with the fs/exec.c manual-hook compatibility fix; continuing because SUSFS_FORCE=true"
+    else
+      die "SUSFS patch failed even with the fs/exec.c manual-hook compatibility fix"
+    fi
+  fi
 fi
 
 # Add the SUS_MAP skip for the reworked loop: advance past a sus_map VMA
